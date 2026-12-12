@@ -52,6 +52,13 @@ dependencies:
   shared_preferences: ^2.5.3
   intl: ^0.20.2
   url_launcher: ^6.3.2
+# This app ships on desktop only, but path_provider still resolves its Android
+# package, and 2.3+ of that pulls in package:jni. jni then builds dartjni.dll on
+# Windows, which needs a Java install (jvm.dll) on the user's machine and stops
+# every plugin loading. 2.2.x does not use jni.
+dependency_overrides:
+  path_provider_android: ">=2.2.0 <2.3.0"
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

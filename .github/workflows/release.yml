@@ -4,9 +4,14 @@ on:
   push:
     tags:
       - 'v*.*.*'
+    # Build and check Windows without publishing anything.
+    branches:
+      - 'fix/windows-**'
+  workflow_dispatch:
 
 jobs:
   build-and-release:
+    if: startsWith(github.ref, 'refs/tags/')
     runs-on: macos-latest
     permissions:
       contents: write
@@ -70,6 +75,8 @@ jobs:
   build-windows:
     runs-on: windows-latest
     needs: build-and-release
+    # macOS is skipped outside tags; Windows still builds then.
+    if: ${{ !cancelled() && needs.build-and-release.result != 'failure' }}
     permissions:
       contents: write
 
@@ -84,17 +91,15 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Remove jni from Windows FFI plugins
+      - name: Check jni stays out of the Windows build
         shell: pwsh
         run: |
-          # jni is pulled in transitively via path_provider_android (Android-only).
-          # On CI, Java is installed so jni builds dartjni.dll which statically
-          # imports jvm.dll. End-user machines without Java cannot load that DLL,
-          # breaking the entire plugin loading chain. Remove it from the Windows build.
-          $file = "windows\flutter\generated_plugins.cmake"
-          (Get-Content $file) | Where-Object { $_ -notmatch '^\s+jni\s*$' } | Set-Content $file
-          Write-Host "generated_plugins.cmake after patch:"
-          Get-Content $file
+          # package:jni builds dartjni.dll, which needs a Java install on the
+          # user's machine. pubspec.yaml keeps it out; fail if it comes back.
+          if (Select-String -Path windows\flutter\generated_plugins.cmake -Pattern '^\s+jni\s*$') {
+            Write-Error "jni is back in the Windows plugins: see dependency_overrides in pubspec.yaml"
+            exit 1
+          }
 
       - name: Build Windows release
         run: flutter build windows --release
@@ -118,7 +123,8 @@ jobs:
             "vcruntime140_1.dll"
           )
           # Prefer the official VC redist folder; fall back to System32.
-          $redistRoot = "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Redist\MSVC"
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $redistRoot = Join-Path (& $vswhere -latest -property installationPath) "VC\Redist\MSVC"
           $redistDir = $null
           if (Test-Path $redistRoot) {
             $redistDir = Get-ChildItem "$redistRoot\*\x64\Microsoft.VC*.CRT" -Directory -ErrorAction SilentlyContinue |
@@ -159,17 +165,28 @@ jobs:
           $crtMissing = $crtRequired | Where-Object { -not (Test-Path "$releaseDir\$_") }
           if ($crtMissing) { Write-Error "VC++ runtime not bundled: $($crtMissing -join ', ')"; exit 1 }
 
-          # Print the actual import table of clipboard_watcher_plugin.dll so the
-          # log proves exactly what it depends on — no more guessing.
+          # Every import of every binary must be in this folder or be part of
+          # Windows. The runner has Java and Visual Studio installed, so their
+          # DLLs are not accepted just because the runner can find them.
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vsPath = & $vswhere -latest -property installationPath
           $dumpbin = Get-ChildItem "$vsPath\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" |
             Select-Object -First 1 -ExpandProperty FullName
-          Write-Host "=== clipboard_watcher_plugin.dll dependencies ==="
-          & $dumpbin /dependents "$releaseDir\clipboard_watcher_plugin.dll"
-
-          Write-Host "=== Final Release folder contents ==="
-          Get-ChildItem $releaseDir -Recurse -File | Select-Object FullName
+          $binaries = Get-ChildItem $releaseDir -Recurse -Include *.dll, *.exe
+          $present = $binaries | ForEach-Object { $_.Name.ToLower() }
+          $bad = @()
+          foreach ($bin in $binaries) {
+            $deps = & $dumpbin /dependents $bin.FullName |
+              ForEach-Object { if ($_ -match '^\s+(\S+\.dll)\s*$') { $Matches[1].ToLower() } }
+            foreach ($dep in $deps) {
+              if ($present -contains $dep -or $dep -match '^(api|ext)-ms-') { continue }
+              if ($dep -match '^(msvcp|vcruntime|concrt|jvm)' -or -not (Test-Path "$env:WINDIR\System32\$dep")) {
+                $bad += "$($bin.Name) needs $dep"
+              }
+            }
+          }
+          if ($bad) { Write-Error "Unbundled dependencies:`n$($bad -join "`n")"; exit 1 }
+          Write-Host "All imports of $($binaries.Count) binaries resolve."
 
       - name: Get version
         id: meta
@@ -185,7 +202,14 @@ jobs:
             -Path "build\windows\x64\runner\Release\*" `
             -DestinationPath "Snapit-Windows-${{ steps.meta.outputs.version }}.zip"
 
+      - name: Keep the ZIP as a build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: snapit-windows
+          path: Snapit-Windows-${{ steps.meta.outputs.version }}.zip
+
       - name: Upload to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           files: Snapit-Windows-${{ steps.meta.outputs.version }}.zip
