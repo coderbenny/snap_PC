@@ -74,7 +74,7 @@ jobs:
           git push
 
   build-windows:
-    # Pinned: windows-latest lacks the unzip that the Flutter setup needs.
+    # Pinned so the Visual Studio version does not change under the build.
     runs-on: windows-2022
     needs: build-and-release
     # macOS is skipped outside tags; Windows still builds then.
@@ -84,6 +84,11 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+
+      # flutter-action unpacks its SDK with unzip, which current Windows
+      # runner images do not provide.
+      - name: Install unzip
+        run: choco install unzip -y --no-progress
 
       - uses: subosito/flutter-action@v2
         with:
