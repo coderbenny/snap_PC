@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:cross_file/cross_file.dart';
 import 'package:flutter/foundation.dart';
@@ -170,7 +169,7 @@ class TransferService {
       }
 
       if (serverError != null) {
-        onError?.call(serverError!);
+        onError?.call(serverError);
         return null;
       }
 
