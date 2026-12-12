@@ -23,6 +23,7 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: '3.44.1'
           cache: true
 
       - name: Install dependencies
@@ -73,7 +74,8 @@ jobs:
           git push
 
   build-windows:
-    runs-on: windows-latest
+    # Pinned: windows-latest lacks the unzip that the Flutter setup needs.
+    runs-on: windows-2022
     needs: build-and-release
     # macOS is skipped outside tags; Windows still builds then.
     if: ${{ !cancelled() && needs.build-and-release.result != 'failure' }}
@@ -86,6 +88,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: '3.44.1'
           cache: true
 
       - name: Install dependencies
